@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use QuantumCuda, please cite the technical report below."
+title: "QuantumCuda"
+abstract: >-
+  A header-only C++17 state-vector and density-matrix quantum circuit simulator
+  for NVIDIA (CUDA), AMD (HIP) and Apple (Metal) GPUs and multi-core CPUs, built
+  for batched training of parameterized quantum circuits, with Python and PyTorch bindings.
+type: software
+authors:
+  - family-names: Tse
+    given-names: Steve M
+version: 0.2.1
+date-released: "2026-12-17"
+license: MIT
+repository-code: "https://github.com/SteveMTse/QuantumML"
+url: "https://stevemtse.github.io/QuantumML/"
+keywords:
+  - quantum computing
+  - quantum simulator
+  - GPU
+  - CUDA
+  - quantum machine learning
+  - variational quantum algorithms
+  - parameterized quantum circuits
+  - PyTorch
+preferred-citation:
+  type: report
+  title: "QuantumCuda: A Header-Only, Multi-Backend State-Vector Simulator for Batched Variational Quantum Circuits on GPUs"
+  authors:
+    - family-names: Tse
+      given-names: Steve M
+  year: 2026
+  institution:
+    name: GitHub
+  url: "https://github.com/SteveMTse/QuantumML/blob/main/paper/QuantumCuda_Paper.pdf"
+  notes: "Technical report, not peer reviewed"

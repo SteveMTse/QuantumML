@@ -1,0 +1,14 @@
+model: 10 qubits, 3 layers, 60 circuit weights + 2 classical
+
+ epoch       loss  train acc   test acc
+     1     0.7366      0.690      0.645
+     5     0.4123      0.883      0.875
+    10     0.1884      0.983      0.985
+    15     0.1093      0.990      0.995
+    20     0.0265      0.997      0.995
+    25     0.0169      1.000      0.995
+    30     0.0135      1.000      0.995
+    35     0.0107      1.000      0.995
+    40     0.0085      1.000      0.995
+
+trained in 132.18 s (40 epochs); test accuracy 99.5%

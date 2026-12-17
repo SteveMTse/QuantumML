@@ -1,0 +1,9 @@
+[QuantumCuda] CPU backend, 56 thread(s)
+[QuantumCuda] CPU backend, 56 thread(s)
+n=10  forward(B=1) 0.442 ms  forward(B=256) 12.742 ms  grad 1.916 ms  sample(200000) 21.337 ms  <H>=-0.0765285790
+n=11  forward(B=1) 0.994 ms  forward(B=256) 20.549 ms  grad 4.428 ms  sample(200000) 21.290 ms  <H>=0.0471773595
+n=12  forward(B=1) 2.196 ms  forward(B=256) 34.714 ms  grad 12.645 ms  sample(200000) 23.228 ms  <H>=-0.1036746800
+n=13  forward(B=1) 5.765 ms  forward(B=256) 64.044 ms  grad 19.372 ms  sample(200000) 21.854 ms  <H>=0.0877724811
+n=14  forward(B=1) 9.887 ms  forward(B=256) 128.323 ms  grad 32.668 ms  sample(200000) 23.220 ms  <H>=0.0811633095
+n=15  forward(B=1) 12.367 ms  forward(B=256) 250.905 ms  grad 45.616 ms  sample(200000) 19.919 ms  <H>=-0.0452242382
+Simulation is Done. Thank you!

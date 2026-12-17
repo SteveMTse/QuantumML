@@ -1,0 +1,9 @@
+[QuantumCuda] CUDA backend, 1 GPU(s): [0: NVIDIA A100-SXM4-40GB] (peer access: all pairs)
+[QuantumCuda] CUDA backend, 1 GPU(s): [0: NVIDIA A100-SXM4-40GB] (peer access: all pairs)
+n=10  forward(B=1) 0.927 ms  forward(B=256) 1.454 ms  grad 1.729 ms  sample(200000) 39.847 ms  <H>=-0.0765288472
+n=11  forward(B=1) 0.827 ms  forward(B=256) 1.836 ms  grad 1.893 ms  sample(200000) 34.416 ms  <H>=0.0471773036
+n=12  forward(B=1) 0.919 ms  forward(B=256) 2.756 ms  grad 3.806 ms  sample(200000) 35.003 ms  <H>=-0.1036748588
+n=13  forward(B=1) 1.075 ms  forward(B=256) 4.576 ms  grad 2.284 ms  sample(200000) 29.750 ms  <H>=0.0877721682
+n=14  forward(B=1) 2.198 ms  forward(B=256) 11.581 ms  grad 2.902 ms  sample(200000) 29.313 ms  <H>=0.0811631009
+n=15  forward(B=1) 1.157 ms  forward(B=256) 26.193 ms  grad 4.520 ms  sample(200000) 25.315 ms  <H>=-0.0452240556
+Simulation is Done. Thank you!

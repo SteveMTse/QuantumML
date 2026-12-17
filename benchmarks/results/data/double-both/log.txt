@@ -1,0 +1,9 @@
+[QuantumCuda] CUDA backend, 2 GPU(s): [0: NVIDIA A100-SXM4-40GB] [1: NVIDIA GeForce RTX 4090]
+[QuantumCuda] CUDA backend, 2 GPU(s): [0: NVIDIA A100-SXM4-40GB] [1: NVIDIA GeForce RTX 4090]
+n=10  forward(B=1) 1.110 ms  forward(B=256) 3.975 ms  grad 2.179 ms  sample(200000) 44.646 ms  <H>=-0.0765286532
+n=11  forward(B=1) 1.000 ms  forward(B=256) 4.446 ms  grad 2.338 ms  sample(200000) 40.949 ms  <H>=0.0471771684
+n=12  forward(B=1) 1.165 ms  forward(B=256) 8.710 ms  grad 2.702 ms  sample(200000) 40.247 ms  <H>=-0.1036747104
+n=13  forward(B=1) 2.138 ms  forward(B=256) 9.083 ms  grad 2.861 ms  sample(200000) 32.731 ms  <H>=0.0877718889
+n=14  forward(B=1) 1.338 ms  forward(B=256) 17.128 ms  grad 4.262 ms  sample(200000) 30.490 ms  <H>=0.0811626759
+n=15  forward(B=1) 1.414 ms  forward(B=256) 33.990 ms  grad 4.193 ms  sample(200000) 30.837 ms  <H>=-0.0452238882
+Simulation is Done. Thank you!

@@ -1,0 +1,552 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{siunitx}
+\usepackage{cite}
+\usepackage[hidelinks]{hyperref}
+\usepackage{balance}
+
+\input{numbers}
+\newcommand{\QC}{QuantumCuda}
+\newcommand{\ket}[1]{\lvert #1\rangle}
+\newcommand{\bra}[1]{\langle #1\rvert}
+
+\begin{document}
+
+\title{\QC: A Header-Only, Multi-Backend State-Vector Simulator\\
+for Batched Variational Quantum Circuits on GPUs}
+
+\author{\IEEEauthorblockN{Steve M Tse}
+\IEEEauthorblockA{Technical report \\ \url{https://github.com/SteveMTse/QuantumML}}}
+
+\maketitle
+
+\begin{abstract}
+Training a parameterized quantum circuit (PQC) needs a simulator for many small
+circuits: the same circuit evaluated for every sample in a mini-batch, together
+with its gradient with respect to every parameter. We present \QC, a header-only
+C++17 state-vector simulator whose single source compiles to CUDA, HIP, Apple
+Metal or multithreaded CPU code, with Python and PyTorch bindings. \QC\ treats a
+batch of states as the unit of work. It fuses runs of single-qubit gates
+into per-sample $2{\times}2$ tables built on the device, evaluates Pauli-sum
+observables matrix-free in a single pass, computes gradients with a fused adjoint
+sweep, and splits batches across heterogeneous GPUs. We validate \QC\ at 10--15
+qubits on an NVIDIA A100, an RTX~4090, both together and a 28-core CPU, against
+an independent NumPy reference, Qiskit Aer and PennyLane Lightning. In double
+precision every amplitude agrees with the reference to $\nAmpDouble$, and the
+three GPU configurations give bit-identical states. At 15 qubits \QC\ simulates
+$\nThrBestFif$ circuits/s in batches of 1024
+($\nSpeedThrQ\times$ Qiskit Aer and $\nSpeedThrP\times$ PennyLane Lightning on the
+same machine, both in their CPU builds, the only ones available for Windows), and computes a 300-parameter gradient in $\nGradAFif$\,ms on the
+A100 ($\nSpeedGradP\times$ faster than Lightning's adjoint method). Training a
+15-qubit classifier takes $\nTrainAFif$\,s on the A100 against $\nTrainPFif$\,s with
+PennyLane. All
+\nTrainRuns\ PQC training runs, at 10--15 qubits on all four device configurations,
+reach at least $\nTrainAccMin\%$ test accuracy.
+We also report two defects found during this first validation on real GPUs,
+a non-deterministic sampler and a multi-GPU layout error, and their fixes.
+\QC\ is distributed as pip wheels and as a CMake SDK.
+\end{abstract}
+
+\begin{IEEEkeywords}
+quantum circuit simulation, GPU computing, variational quantum algorithms,
+automatic differentiation, quantum machine learning, reproducibility
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+Variational quantum algorithms~\cite{peruzzo2014,cerezo2021} and quantum
+machine-learning models~\cite{mitarai2018,perezsalinas2020} are trained by
+classical optimizers that repeatedly evaluate a PQC and its gradient. During
+development, and for every experiment that is not run on hardware, these
+evaluations come from a classical simulator. The workload differs from the one
+large simulators are built for~\cite{haner2017,quest,cuquantum}. A typical model
+has 10--20 qubits, so a single state vector holds only $2^{10}$--$2^{20}$
+amplitudes, far too few to fill a modern GPU. Instead, a training step evaluates
+the same circuit for every sample of a mini-batch, often hundreds of samples,
+and needs the gradient with respect to hundreds of parameters.
+
+Simulators that optimize the time per circuit therefore leave most of a GPU idle
+in this regime. Their per-call overhead also adds up over $10^4$--$10^6$ calls
+per training run: Python dispatch, kernel launches, host--device transfers. We
+argue that the right unit of work is a \emph{batch} of states, simulated by one
+launch per gate for all samples at once, with parameters and gradients kept in
+device memory.
+
+This paper describes \QC, a simulator designed around that principle, and
+reports its first systematic validation on real GPUs. Our contributions are:
+\begin{itemize}
+  \item a single-source design (\S\ref{sec:design}) in which one C++ functor per
+        operation compiles to CUDA, HIP, Metal or CPU code. It combines batched
+        execution, gate fusion with per-sample device-side tables, single-pass
+        Pauli-sum observables, a fused adjoint gradient and multi-GPU batch splitting;
+  \item a validation methodology (\S\ref{sec:method}) and its results
+        (\S\ref{sec:results}): accuracy against three independent simulators,
+        repeated-measurement timings with interquartile ranges, and comparisons
+        with Qiskit Aer~\cite{qiskit2024} and PennyLane Lightning~\cite{lightning}
+        on the same machine. These cover single circuits, batch sizes from 1 to
+        1024, circuit depths from 1 to 64 layers, gradients and end-to-end PQC training;
+  \item two defects that appeared only on real multi-GPU hardware, and their
+        fixes (\S\ref{sec:defects}): a sampler whose output depended on the
+        scheduling of floating-point atomics, and a layout error in operations on
+        batches split across GPUs;
+  \item redistributable packages (\S\ref{sec:packaging}): pip wheels for CPU and
+        CUDA, and a CMake SDK with an exported package configuration.
+\end{itemize}
+
+% =====================================================================
+\section{Related work}
+
+General-purpose frameworks provide state-vector simulators as back ends. Qiskit
+Aer~\cite{qiskit2024} offers state-vector, density-matrix and other methods,
+with GPU support on Linux through cuStateVec. PennyLane~\cite{pennylane} adds
+automatic differentiation of hybrid models; its Lightning plugins~\cite{lightning}
+provide C++ kernels for CPUs (\texttt{lightning.qubit}) and GPUs (Kokkos and
+cuStateVec). They implement the adjoint differentiation method of Jones and
+Gacon~\cite{jones2020adjoint}. NVIDIA's cuQuantum SDK~\cite{cuquantum} offers
+low-level state-vector and tensor-network primitives that higher-level frameworks
+call. Stand-alone high-performance simulators include
+Qulacs~\cite{qulacs}, QuEST~\cite{quest} and qsim~\cite{qsim}, which target
+large single circuits on CPUs, GPUs and clusters. Yao.jl~\cite{yao} and
+TensorCircuit~\cite{tensorcircuit} emphasize differentiable programming and, for
+TensorCircuit, vectorization over batches through machine-learning back ends.
+
+\QC\ occupies a different point in this design space. It is a header-only C++
+library without a framework runtime. A batch of states is a first-class object.
+The same source compiles for NVIDIA, AMD, Apple and CPU targets, and the
+gradient path (adjoint, vector--Jacobian products for a classical head, and
+parameter shift~\cite{mitarai2018,schuld2019} as a check) is built into the
+circuit object rather than layered on top.
+
+% =====================================================================
+\section{Design}\label{sec:design}
+
+\subsection{Single-source backends}
+Every operation on a state is written once as a C++ functor with a device-callable
+\texttt{operator()(index\_t i)} and executed by
+\texttt{launch\_for(device, n, f)}. On a GPU this launches one generic kernel
+with $\lceil n/256\rceil$ blocks. On the host it splits $[0,n)$ over a persistent
+thread pool, and on Apple GPUs it dispatches a Metal compute kernel. The backend
+is selected by the compiler that processes the headers (\texttt{nvcc}: CUDA;
+\texttt{hipcc}: HIP; otherwise CPU), so a user program is a single \texttt{.cu}
+file built with any of them. The CUDA and HIP runtimes are accessed through one
+set of aliases (\texttt{qcgpu*}). Dense linear algebra, used by the matrix and
+density-matrix API, calls cuBLAS/cuSOLVER, hipBLAS/hipSOLVER or a CPU
+LAPACK.
+
+\subsection{States, batches and multiple GPUs}
+A \texttt{QuantumState} is a batch of $B$ pure states ($2^n$ amplitudes each) or
+density matrices. Qubit $q$ is bit $n{-}1{-}q$ of a basis index. With several
+GPUs the batch is split into contiguous shards of equal size (within one state),
+each GPU owning whole states. Every operation then runs independently per
+shard, and the host waits for the slowest device. A single large state ($B=1$) is instead distributed over $2^g$
+GPUs by its $g$ most significant qubits when all pairs support peer access
+(automatically from 26 qubits); gates on those qubits read and write peer memory
+directly. Gates are matrix-free: a $k$-qubit gate ($k\le5$, any number of
+controls) costs one pass over the amplitudes.
+
+\subsection{Circuits: compilation and fusion}
+A \texttt{Circuit} records gates whose angles are affine functions
+$\theta=s\,v+t$ of a trainable weight, an input feature or a constant. On first
+use the circuit is compiled: maximal runs of uncontrolled single-qubit operations
+on the same qubit are fused into blocks, and controlled operations form their own
+blocks. Per call only the weight and input arrays are uploaded. Two small kernels
+then build, for every sample, a table of $\cos(\theta/2)$ and $\sin(\theta/2)$ for all
+angles and the fused $2{\times}2$ matrix of every block. All gate kernels read their
+matrices from these device tables, so a batch of $B$ samples with different
+inputs costs one launch per block, not per sample.
+
+\subsection{Observables}
+A Pauli sum $H=\sum_j c_j P_j$ is stored as groups of terms that share the same
+bit-flip mask $f$ ($X$ and $Y$ positions); within a group, each term contributes
+a sign and phase determined by the parity of $x \wedge z_j$. The kernel computes
+$(\sum_j w_j O_j)\ket{\psi}$ for several observables $O_j$ with per-sample
+weights in one pass over the state. Each output amplitude visits each group's
+partner $x\oplus f$ once. The expectation values follow from one reduction.
+Reductions combine 32-lane groups with warp shuffles, which is valid on NVIDIA
+warps and both AMD wavefront sizes.
+
+\subsection{Gradients}
+\texttt{value\_and\_grad} and \texttt{vjp} implement adjoint
+differentiation~\cite{jones2020adjoint}. After the forward pass the simulator
+forms $\ket{\lambda}=\sum_j u_j O_j\ket{\psi}$, where the upstream vector $u$
+is the derivative of a classical loss with respect to each expectation value.
+It then walks the compiled program backwards. For a fused block, the
+derivative contributions $2\,\mathrm{Re}\,\bra{\lambda}\partial_\theta U\ket{\phi}$
+of all its rotations are accumulated, and both $\ket{\phi}$ and $\ket{\lambda}$
+are un-computed, in the same kernel: one pass over the two states per block,
+in pieces of at most a fixed number of rotations. Gradients accumulate in device
+memory and are downloaded once. Parameter shift~\cite{mitarai2018,schuld2019}
+(two terms, four for controlled rotations) is available and evaluates all
+shifted circuits as one batch; we use it only as an independent check.
+
+\subsection{Sampling}
+Sampling is done in two levels. Level~1 computes probability sums over blocks
+of $2^k$ basis states on the device. The host then draws sorted uniforms per
+batch entry from a seeded \texttt{mt19937\_64} and assigns them to blocks.
+Level~2 resolves each sample inside its block in parallel. With a fixed seed the
+output must be identical from run to run; \S\ref{sec:defects} shows why this
+requires a fixed summation order.
+
+\subsection{Python and PyTorch}
+A pybind11~\cite{pybind11} module exposes states, circuits, observables and
+gradients with NumPy arrays. A \texttt{torch.nn.Module}~\cite{pytorch} wraps a
+circuit as a differentiable layer whose backward pass calls \texttt{vjp}.
+
+% =====================================================================
+\section{Packaging and availability}\label{sec:packaging}
+
+\QC\ is header-only, so a C++ user needs only the headers and the vendor
+libraries. We provide three forms. (i) Pip wheels (here built for CPython 3.9,
+3.12 and 3.13; the build script targets every installed interpreter): a CPU
+wheel and a CUDA~13 wheel (\texttt{+cu13}, \SI{1.6}{MB}). The CUDA wheel links
+the CUDA runtime statically and depends on NVIDIA's \texttt{nvidia-cublas} and
+\texttt{nvidia-cusolver} wheels, whose DLL folders the package registers at
+import, so no CUDA Toolkit is required. (ii) A CMake SDK (double and single
+precision) with the headers, prebuilt test and example programs, and an exported
+package: \texttt{find\_package(QuantumCuda)} followed by
+\texttt{quantumcuda\_setup(target [BACKEND \dots] [FLOAT])} compiles a target's
+\texttt{.cu} files for the selected backend and links the right libraries.
+(iii) The source, built with CMake on Linux, Windows and macOS. Binaries
+contain native code for compute capabilities 7.5--12.0 plus PTX for forward
+compatibility. We verified each package in a fresh environment: all wheels
+pass the Python test suite, and the packaged test program passes all 128
+checks on two GPUs. Consumer projects built through
+\texttt{find\_package} for CUDA and CPU, and directly with \texttt{nvcc} and
+\texttt{cl}, compile and run correctly.
+
+% =====================================================================
+\section{Methodology}\label{sec:method}
+
+\paragraph{Platform} One workstation (Table~\ref{tab:platform}) with an NVIDIA
+A100-SXM4-40GB (TCC driver mode) and a GeForce RTX~4090 (WDDM), and an Intel
+Xeon w7-3465X (28 cores, 56 threads). ``A100+4090'' denotes \QC\ splitting each
+batch over both GPUs. ``QC CPU'' is the CPU backend on all 56 hardware threads.
+
+\begin{table}[t]
+\caption{Platform and software}\label{tab:platform}
+\centering\footnotesize
+\begin{tabular}{@{}ll@{}}
+\toprule
+GPUs & A100-SXM4-40GB (sm\_80), RTX 4090 (sm\_89) \\
+CPU, memory & Xeon w7-3465X, 28 C / 56 T; 128 GB \\
+OS, driver & Windows 11 Pro for Workstations; NVIDIA 621.01 \\
+Compilers & CUDA 13.3 (nvcc), MSVC 19.42, \texttt{-O3} / \texttt{/O2} \\
+\QC & 0.2.1 (this work) \\
+Baselines & Qiskit 2.6.3, Qiskit Aer 0.18.4; \\
+          & PennyLane 0.45.1, Lightning 0.45.0; Python 3.13 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Workloads} The benchmark circuit is a hardware-efficient
+ansatz~\cite{kandala2017}: $L$ layers of $R_Y$ and $R_Z$ on every qubit followed by
+a CNOT ladder $(q,q{+}1)$, i.e.\ $3nL-L$ gates and $2nL$ parameters, with
+$\theta_k=\pi\sin(1.234k+0.5)$. The observable is the transverse-field Ising
+Hamiltonian $H=\sum_i Z_iZ_{i+1}+0.7\sum_i X_i$ ($2n-1$ terms). Experiments:
+\emph{single}, one circuit and $\langle H\rangle$ ($L=10$, $n=10$--15);
+\emph{batch}, $B\in\{1,4,\dots,1024\}$ circuits with different parameters per call
+($n=12,15$); \emph{depth}, $L\in\{1,\dots,64\}$ at $n=12$; \emph{gradient}, all
+$20n$ partial derivatives of $\langle H\rangle$. The training task is the
+\texttt{train\_pqc} example: a data re-uploading classifier~\cite{perezsalinas2020}
+on two-moons data (300 training, 200 test points), $L=3$ layers of encoding
+$R_Y(1.5x_{q\bmod 2})$, trainable $R_Y,R_Z$ and a ring of CZ gates, read out as
+$\sigma(a\langle Z_0\rangle+b)$ with binary cross-entropy. Training uses Adam~\cite{adam}
+(learning rate 0.05), mini-batches of 32 and 40 epochs.
+
+\paragraph{Baselines} Qiskit Aer runs through its \texttt{EstimatorV2} primitive
+with exact expectation values (\texttt{default\_precision=0}, state-vector
+method). A batch is one primitive call with a parameter array, which Aer
+evaluates in a single job. Aer has no adjoint gradient, so its gradient is the
+parameter-shift rule evaluated as one batched call of $2P$ parameter sets. PennyLane
+uses \texttt{lightning.qubit} with \texttt{diff\_method="adjoint"}, parameter
+broadcasting for batches and \texttt{qml.grad} for gradients. GPU builds of
+Aer and Lightning are not available on Windows, so both baselines run on the
+CPU with their default threading. This is a limitation of the comparison,
+discussed in \S\ref{sec:discussion}. The PennyLane training script is a line-by-line
+port of \texttt{train\_pqc} with the same model, optimizer, batch size, epochs and
+evaluation schedule.
+
+\paragraph{Timing protocol} Following Hoefler and Belli~\cite{hoefler2015}, each
+measurement is preceded by three warm-up calls and repeated \nReps\ times
+(5--20 for the slowest baseline configurations). We report the median, with
+error bars spanning the interquartile range. \QC\ timings synchronize all devices
+before the clock stops and include uploading parameters and downloading results.
+Baseline timings are wall-clock times of the Python call, which includes
+framework overhead. That overhead is part of what a user experiences, and we do
+not subtract it. Benchmarks ran one at a time on an otherwise idle machine.
+
+\paragraph{Accuracy references} Final states are compared with an independent
+NumPy simulator (dense \texttt{einsum} contractions in double precision), and
+with the states and energies produced by Qiskit Aer and PennyLane. Qiskit orders
+qubits little-endian, so its states are bit-reversed before comparison. All four
+simulators use $R_P(\theta)=e^{-i\theta P/2}$, so no global phase is expected;
+we nevertheless remove one before computing amplitude errors.
+
+% =====================================================================
+\section{Results}\label{sec:results}
+
+\subsection{Accuracy}
+Fig.~\ref{fig:accuracy} and Table~\ref{tab:accuracy} compare final states with the
+NumPy reference. In double precision every configuration of \QC\ agrees to
+$\nAmpDouble$ per amplitude, which is below the machine epsilon
+$\epsilon_{64}\approx2.2\times10^{-16}$. Energies agree to $\nDEDouble$. Qiskit Aer and
+PennyLane agree with the same reference to $\nAmpBaselines$, so all four
+independently written simulators coincide to within rounding. In single
+precision the largest amplitude error is $\nAmpFloat$ on the GPUs and
+$\nAmpFloatCPU$ on the CPU, the energy error is at most $\nDEFloat$ and the
+infidelity at most $\nInfidFloat$. The errors decrease slightly with $n$ because
+amplitudes shrink as $2^{-n/2}$ while the relative rounding error stays constant.
+The three GPU configurations produce \emph{bit-identical} states in both precisions:
+splitting work across GPUs does not change the arithmetic. The CPU differs
+from the GPUs only in the last bits, presumably because the two compilers contract
+multiply--adds into fused operations differently.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{figs/accuracy}
+\caption{Largest amplitude error of the final state ($L=10$) against an independent
+NumPy simulator. Solid: double precision; dashed: single precision. Dotted lines:
+machine epsilon. Points are offset horizontally for visibility.}
+\label{fig:accuracy}
+\end{figure}
+
+\begin{table}[t]
+\caption{Accuracy against the NumPy reference (HEA, $L=10$). 1--$F$: infidelity;
+$|\Delta E|$: error of $\langle H\rangle$. QC: \QC.}\label{tab:accuracy}
+\centering\scriptsize\setlength{\tabcolsep}{3pt}
+\input{table_accuracy}
+\end{table}
+
+\subsection{Single-circuit latency}
+For one circuit (Fig.~\ref{fig:latency}) the GPUs are latency-bound: the A100
+needs $\nLatATen$\,ms at $n=10$ and $\nLatAFif$\,ms at $n=15$, although the
+state grows 32-fold. The CPU backend is faster than every GPU up to $n=11$
+($\nLatCTen$\,ms at $n=10$) and slower from $n=\nCrossN$ on ($\nLatCFif$\,ms at
+$n=15$). The RTX~4090 is consistently about $2.5\times$ slower than the A100 in this
+regime. The depth sweep (Fig.~\ref{fig:depth}) locates the cause. A linear fit
+gives $\nLayerA$\,$\mu$s per layer on the A100 and $\nLayerR$\,$\mu$s
+on the 4090, for 23 gate kernels per layer at $n=12$. This points to per-launch
+cost rather than arithmetic, which is consistent with the 4090 running under the
+Windows display driver model (WDDM), whose launches cost more than those under
+the A100's compute-only TCC driver. The baselines need
+$\nLatQFif$\,ms (Qiskit Aer) and $\nLatPFif$\,ms (PennyLane) at $n=15$, so
+\QC\ on the A100 is $\nSpeedLatQ\times$ and $\nSpeedLatP\times$ faster. Their
+per-layer costs, $\nLayerQ$ and $\nLayerP$\,$\mu$s, are an order of
+magnitude above \QC's: much of their time is per-gate framework overhead.
+Aer's time drops from $\nLatQFourteen$\,ms at $n=14$ to $\nLatQFif$\,ms at
+$n=15$. This is consistent with Aer's default switch at that size from
+parallelizing across experiments to parallelizing within the state vector.
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{figs/latency}
+\caption{Time for one circuit ($L=10$) and $\langle H\rangle$. Medians of
+\nReps\ repetitions; bars: interquartile range (mostly smaller than the markers).}
+\label{fig:latency}
+\end{figure}
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{figs/depth}
+\caption{Time for one circuit versus depth at $n=12$. The slope is the cost per
+layer ($2n$ rotations and $n-1$ CNOTs).}
+\label{fig:depth}
+\end{figure}
+
+\subsection{Batched throughput}
+Batching is where the GPU pays off (Fig.~\ref{fig:throughput}). At $n=15$ the A100
+reaches $\nThrAFifSixteen$ circuits/s already at $B=16$; the two GPUs together
+reach $\nThrBestFif$ circuits/s at $B=1024$. This is $\nSpeedThrC\times$ the CPU
+backend, $\nSpeedThrQ\times$ Qiskit Aer ($\nThrQFif$/s) and $\nSpeedThrP\times$
+PennyLane ($\nThrPFif$/s). The baselines gain little from batching: Aer's
+throughput saturates near $B=16$, and PennyLane's is nearly flat in $B$,
+consistent with a broadcast batch being expanded into separate circuits. Three effects shape the GPU curves.
+(i)~Throughput saturates once $B\cdot2^{n-1}$, the number of independent amplitude
+pairs, exceeds the number of threads the GPU keeps resident (about $2.2\times10^5$
+on the A100): from $B\approx16$ at $n=15$ and $B\approx256$ at $n=12$.
+(ii)~At $n=12$ the A100 drops from $\nThrATweTwoFive$ circuits/s at $B=256$ to
+$\nThrATwe$ at $B=1024$, while the 4090 does not. The batch then occupies
+\SI{64}{MB}, more than the A100's \SI{40}{MB} L2 cache but less than the 4090's
+\SI{72}{MB}. Split over both GPUs, each half fits, and the pair reaches
+$\nThrBTwe$ circuits/s.
+(iii)~\QC\ splits a batch evenly, so the pair runs at the pace of the slower
+card. At $n=15$, $B=1024$ the equal split predicts $2\min(\cdot)=\nPredEqual$
+circuits/s, close to the measured $\nThrBestFif$. A split weighted by device
+speed could approach $\nPredWeighted$. For small per-GPU work the coordination
+overhead dominates, and the pair is slower than the A100 alone (e.g.\
+$\nThrBTweTwoFive$ versus $\nThrATweTwoFive$ circuits/s at $n=12$, $B=256$).
+
+\begin{figure*}[t]
+\centering\includegraphics[width=\textwidth]{figs/throughput}
+\caption{Throughput for batches of $B$ circuits with different parameters, each
+with $\langle H\rangle$ ($L=10$). Bars: interquartile range.}
+\label{fig:throughput}
+\end{figure*}
+
+Single precision speeds up batched execution at $n=15$, $B=1024$ by
+$\nFloatGainA\times$ (A100), $\nFloatGainR\times$ (4090), $\nFloatGainB\times$ (both)
+and $\nFloatGainC\times$ (CPU), roughly the ratio of bytes moved, as expected for
+bandwidth-bound kernels.
+
+\subsection{Gradients}
+Fig.~\ref{fig:gradient} shows the time for all $20n$ partial derivatives. \QC's
+adjoint gradient costs $\nGradOverFwdA$ forward passes on the A100 at $n=15$
+($\nGradAFif$\,ms for 300 parameters) and $\nGradOverFwdC$ on the CPU, independent
+of the number of parameters, as expected of the adjoint method~\cite{jones2020adjoint}. Lightning's
+adjoint method has a similar ratio ($\nGradOverFwdP$) but a higher base cost: it
+needs $\nGradPFif$\,ms, $\nSpeedGradP\times$ more than \QC\ on the A100 and
+$\nSpeedGradPCPU\times$ more than \QC's CPU backend. Qiskit Aer's
+parameter-shift gradient needs $2P=600$ circuit evaluations; even batched in
+one call it takes \SI{\nGradQFifS}{s} ($\nSpeedGradQ\times$ slower). It again
+shows the drop at $n=15$ (\SI{\nGradQFourteen}{s} at $n=14$).
+Gradient correctness is checked inside every training run (below).
+
+\begin{figure}[t]
+\centering\includegraphics[width=\columnwidth]{figs/gradient}
+\caption{Time for the full gradient of $\langle H\rangle$ ($L=10$, $20n$
+parameters). \QC\ and PennyLane: adjoint method; Qiskit Aer: batched
+parameter shift.}
+\label{fig:gradient}
+\end{figure}
+
+\subsection{End-to-end PQC training}
+We trained the classifier of \S\ref{sec:method} at $n=10$--15 on all four device
+configurations in both precisions. On the A100 we used five seeds per size,
+\nTrainRuns\ runs in total. Every run reached at least $\nTrainAccMin\%$
+test accuracy. Inside each run the adjoint gradient was checked on 16 samples
+against parameter shift (largest deviation $\nTrainPSDouble$ in double,
+$\nTrainPSFloat$ in single precision) and against central finite differences of
+the loss ($\nTrainFDDouble$ and $\nTrainFDFloat$, limited by the finite-difference
+step). Training takes $\nTrainATen$--$\nTrainAFif$\,s on the A100 for
+$n=10$--15, against $\nTrainCTen$--$\nTrainCFif$\,s on the CPU backend
+(Fig.~\ref{fig:training}a). The PennyLane port needs $\nTrainPTen$\,s at $n=10$ and
+$\nTrainPFif$\,s at $n=\nTrainPMax$ ($\nSpeedTrainP\times$ the A100) and reaches
+$\ge\nTrainPAccMin\%$ test accuracy.
+With the same seed, double-precision loss curves are identical on all devices
+(Fig.~\ref{fig:training}b).
+
+\begin{figure*}[t]
+\centering\includegraphics[width=\textwidth]{figs/training}
+\caption{PQC training (two moons, $L=3$, batch 32, Adam, 40 epochs). (a) Wall time
+including the evaluations of training and test accuracy. (b) Loss curves at $n=15$.}
+\label{fig:training}
+\end{figure*}
+
+\subsection{Sampling}
+We drew \nShots\ samples from every final state ($n=10$--15, both precisions,
+all devices). The total variation distance (TVD) between the empirical and exact
+distributions is $\nTVDRatioMin$--$\nTVDRatioMax$ times the mean TVD of an exact
+multinomial sampler with the same number of shots
+(Fig.~\ref{fig:sampling}), i.e.\ statistically indistinguishable from ideal.
+Repeating a draw with the same seed reproduced the samples exactly in
+\nSameSeed\ of \nSameSeedOf\ cases.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=\textwidth]{figs/sampling}
+\caption{Sampling. (a) Marginal of qubits 0--3 at $n=15$: exact and from
+\nShots\ samples. (b) Full-register TVD divided by that of an exact sampler; the
+four configurations coincide because, with the same seed, they produce identical
+samples.}
+\label{fig:sampling}
+\end{figure*}
+
+\begin{table*}[t]
+\caption{Summary at $n=15$, double precision (medians). QC: \QC; both: A100+RTX 4090.
+Training: 40 epochs of the $L=3$ classifier.}\label{tab:summary}
+\centering\footnotesize
+\input{table_summary}
+\end{table*}
+
+% =====================================================================
+\section{Defects found on real hardware}\label{sec:defects}
+
+This study was the library's first run on NVIDIA GPUs. The first runs of its
+128-check test suite there exposed two defects.
+
+\paragraph{Order-dependent sampling} In single precision the check ``same
+seed, same samples'' failed on each GPU (127 of 128 passed). Level~1 of the
+sampler accumulated block probabilities with floating-point atomic additions,
+whose order depends on thread scheduling. Because floating-point addition is
+not associative~\cite{higham1993}, the block sums differed in their last bits
+from run to run. A uniform variate close to a block boundary then fell into a
+different block. Double precision hid the effect, because the perturbations are
+$10^9$ times smaller and boundary cases correspondingly rarer. We replaced the
+atomics with a fixed-order two-level reduction: segments of 256 amplitudes, then
+the segments of each block, always summed in index order. This makes the result
+independent of scheduling, in the spirit of reproducible
+summation~\cite{demmel_reproducible}, at the cost of two extra kernel launches.
+After the change the check passed in every configuration and in five repeated
+two-GPU runs.
+
+\paragraph{Operations on split batches} With both GPUs visible, the test
+program aborted after 52--72 checks with ``incompatible batch layout''. The
+routine that tiles a batched matrix (used by the parameter-shift path) built its
+input descriptor assuming the whole source batch lived on the target device,
+which is false once the batch is split across GPUs. The fix gathers the shards
+into a temporary buffer on the target device with peer copies when no single
+shard covers the batch. Afterwards all 128 checks pass on each GPU alone, on
+both together and on the CPU, in double and single precision. Neither defect
+can appear on a single device. Both argue for including heterogeneous
+multi-GPU configurations in continuous testing.
+
+% =====================================================================
+\section{Discussion and limitations}\label{sec:discussion}
+
+\paragraph{Where GPUs help} For a single circuit of 10--15 qubits, a 28-core CPU
+is competitive: it is faster up to $\nCrossNmOne$ qubits, and the GPU's advantage
+at 15 qubits is $\nSpeedLatC\times$ (Table~\ref{tab:summary}). The GPU's advantage appears with
+batches and gradients, which are exactly what training requires. Training is
+$\nSpeedTrainC\times$ faster on the A100 than on the CPU at
+$n=15$, and $\nSpeedTrainP\times$ faster than the PennyLane port.
+
+\paragraph{Fairness of the comparison} Qiskit Aer and PennyLane Lightning ran
+on the CPU, because their GPU builds (cuStateVec, Kokkos) are not distributed for
+Windows. Their timings include Python overhead, which matters most for small
+circuits. Our comparison is therefore a fair statement about what a user of
+these packages obtains on this machine, but it is \emph{not} a comparison of GPU
+kernels. A comparison against Lightning-GPU, Aer-GPU and cuStateVec on Linux is
+future work. The PennyLane training port draws its data set with NumPy instead of
+\texttt{std::mt19937\_64}; timing does not depend on the data values.
+
+\paragraph{Scope} All results come from one workstation and from circuits of
+10--15 qubits with nearest-neighbour entanglers. The two GPUs also differ in driver
+model (TCC versus WDDM) as well as in architecture, so the A100/4090 comparison
+mixes both effects. Larger states, where \QC\ distributes a single state over
+GPUs, were not benchmarked here.
+
+\paragraph{Improvements suggested by the data} (i)~A batch split weighted by
+measured device speed would raise two-GPU throughput towards the sum of both
+cards ($\nPredWeighted$ instead of $\nThrBestFif$ circuits/s at $n=15$).
+(ii)~Fusing CNOTs with neighbouring single-qubit blocks, or capturing a circuit
+as a CUDA graph, would cut the per-layer launch cost that dominates small
+circuits. (iii)~Using only one GPU for batches too small to amortize multi-device
+coordination would avoid the slowdowns seen at $n=12$.
+
+% =====================================================================
+\section{Conclusion}
+
+\QC\ shows that a compact, header-only simulator organized around batches of
+states can train 10--15-qubit PQCs efficiently on GPUs. A single source covers
+four backends, results agree with three independent simulators to within
+rounding, and multi-GPU execution is bit-identical to single-GPU execution. On
+the same machine, \QC\ is one to two orders of magnitude faster than the CPU
+builds of Qiskit Aer and PennyLane Lightning for batched circuits and gradients.
+The validation also found and fixed two defects that only real multi-GPU
+hardware exposes.
+
+\section*{Availability}
+Packages, documentation and paper: \url{https://github.com/SteveMTse/QuantumML}
+(version 0.2.1, MIT license). The release contains the pip wheels and the CMake SDKs
+(with all headers); the repository contains the tutorial, an API reference with an
+example for every class and function, the benchmark programs (\texttt{paper\_bench.cu},
+\texttt{bench\_baselines.py}, \texttt{train\_baseline\_pennylane.py}), the raw timing
+data and the scripts that generate every figure and number in this paper.
+
+\balance
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

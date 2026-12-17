@@ -1,0 +1,10 @@
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & QC A100 & QC 4090 & QC both & QC CPU & Qiskit Aer & PennyLane \\
+\midrule
+Circuit + $\langle H\rangle$ (ms) & 1.51 & 3.68 & 1.61 & 11.56 & 34.35 & 45.08 \\
+Gradient, 300 param.\ (ms) & 3.66 & 7.76 & 3.74 & 42.63 & 7{,}405 & 103 \\
+Circuits/s, $B{=}1024$ & 5{,}477 & 3{,}069 & 5{,}852 & 369 & 81 & 29 \\
+Training (s) & 3.72 & 5.77 & 4.28 & 31.19 & -- & 614.0 \\
+\bottomrule
+\end{tabular}

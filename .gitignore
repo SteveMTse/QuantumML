@@ -1,0 +1,10 @@
+tests/build/
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+paper/source/*.aux
+paper/source/*.log
+paper/source/*.blg
+paper/source/*.bbl
+paper/source/*.out

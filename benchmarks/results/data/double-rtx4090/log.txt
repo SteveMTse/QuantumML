@@ -1,0 +1,9 @@
+[QuantumCuda] CUDA backend, 1 GPU(s): [0: NVIDIA GeForce RTX 4090] (peer access: all pairs)
+[QuantumCuda] CUDA backend, 1 GPU(s): [0: NVIDIA GeForce RTX 4090] (peer access: all pairs)
+n=10  forward(B=1) 2.784 ms  forward(B=256) 4.798 ms  grad 8.730 ms  sample(200000) 45.833 ms  <H>=-0.0765286532
+n=11  forward(B=1) 2.580 ms  forward(B=256) 4.058 ms  grad 5.312 ms  sample(200000) 39.622 ms  <H>=0.0471771684
+n=12  forward(B=1) 3.153 ms  forward(B=256) 7.852 ms  grad 10.899 ms  sample(200000) 37.736 ms  <H>=-0.1036747104
+n=13  forward(B=1) 6.032 ms  forward(B=256) 14.831 ms  grad 13.277 ms  sample(200000) 36.504 ms  <H>=0.0877718889
+n=14  forward(B=1) 5.090 ms  forward(B=256) 30.373 ms  grad 12.175 ms  sample(200000) 32.882 ms  <H>=0.0811626759
+n=15  forward(B=1) 7.683 ms  forward(B=256) 81.072 ms  grad 13.300 ms  sample(200000) 27.966 ms  <H>=-0.0452238882
+Simulation is Done. Thank you!

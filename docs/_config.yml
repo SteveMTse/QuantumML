@@ -1,0 +1,8 @@
+title: QuantumCuda
+description: GPU quantum circuit simulator for quantum machine learning — batched PQC training, adjoint gradients, Python, PyTorch and header-only C++
+theme: jekyll-theme-cayman
+plugins:
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false
