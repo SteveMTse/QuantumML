@@ -1,3 +1,4 @@
+<!-- {% raw %} -->
 # Installing QuantumCuda 0.2.1
 
 Every package is attached to the
@@ -58,3 +59,4 @@ On Windows, check the installation with `bin\tests.exe`, which should report
 `128 passed, 0 failed`. The prebuilt programs need the cuBLAS / cuSOLVER DLLs on
 `PATH`: install the CUDA Toolkit 13, or run `pip install nvidia-cublas nvidia-cusolver`
 (tutorial 2.3). AMD (ROCm) and Apple (Metal) builds are covered in tutorial 2.5.
+<!-- {% endraw %} -->

@@ -1,3 +1,4 @@
+<!-- {% raw %} -->
 # Benchmark: 10-qubit parameterized quantum circuit
 
 [`bench_pqc.cu`](../benchmarks/bench_pqc.cu) times a hardware-efficient PQC and checks its results;
@@ -181,3 +182,4 @@ dominated by kernel launch and host-to-device copy latency (a few µs each).
 Expect a single circuit on a GPU to be no faster than the CPU figures above.
 Large batches of parameter sets, the gradient for example, and larger qubit
 counts are where the GPU backend should pay off.
+<!-- {% endraw %} -->

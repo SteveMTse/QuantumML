@@ -1,3 +1,4 @@
+<!-- {% raw %} -->
 # QuantumCuda Tutorial
 
 QuantumCuda is a header-only C++ library for simulating quantum systems with
@@ -2179,3 +2180,4 @@ Bugs fixed along the way:
 * an infinite loop in density-matrix `evolve`;
 * an `int` accumulator in `Random::softmax`;
 * 32-bit index overflow for matrices with 2^31 or more elements.
+<!-- {% endraw %} -->

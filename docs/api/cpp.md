@@ -1,3 +1,4 @@
+<!-- {% raw %} -->
 # QuantumCuda C++ API reference
 
 QuantumCuda is a **header-only C++17 quantum circuit simulator** for GPUs. It runs on CUDA (NVIDIA), HIP (AMD), Metal (Apple), and multithreaded CPU. This page lists every public class, method, and free function. Each one has a short example.
@@ -976,3 +977,4 @@ These are read once, at start-up.
 QC_DEVICES=0 QC_VERBOSE=1 ./app            # Linux/macOS: first GPU only
 set QC_BACKEND=cpu && app.exe              # Windows cmd: CPU backend
 ```
+<!-- {% endraw %} -->

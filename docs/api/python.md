@@ -1,3 +1,4 @@
+<!-- {% raw %} -->
 # Python API reference
 
 Package `quantumcuda` (install: see [INSTALL.md](../INSTALL.md)). Every entry
@@ -1013,3 +1014,4 @@ z = QuantumFunction.apply(None, w, circ, ["Z"])
 z.sum().backward()
 assert torch.allclose(w.grad, torch.tensor([-np.sin(0.4)], dtype=torch.float64))
 ```
+<!-- {% endraw %} -->
